@@ -1,31 +1,56 @@
-# Instructions for candidates
+# Payment gateway
 
-This is the Java version of the Payment Gateway challenge. If you haven't already read this [README.md](https://github.com/cko-recruitment/) on the details of this exercise, please do so now.
+This Java 17 / Spring Boot solution to the
+[Checkout.com exercise](https://github.com/cko-recruitment/) lets a merchant authorize a card
+payment and retrieve it by ID.
+
+- [Service overview](docs/service-overview.md): behaviour, decline reasons, retries and a
+  walkthrough of the API.
+- [OpenAPI contract](docs/openapi.yaml), [diagrams](docs/diagrams/) and
+  [architecture decisions](docs/adr/).
 
 ## Requirements
-- JDK 17
-- Docker
 
-## Template structure
+- **Running the stack**: Docker with Compose v2 (supporting `--wait`), and free loopback ports
+  8090 (API), 8091 (management), 5432 (PostgreSQL), 8080 and 2525 (bank simulator). Docker
+  builds the JAR.
+- **Smoke test and examples**: Bash, curl, jq and standard Unix tools.
+- **Gradle tests**: JDK 17 and the included wrapper. Integration tests also need Docker.
 
-src/ - A skeleton SpringBoot Application
+## Run
 
-test/ - Some simple JUnit tests
+```bash
+docker compose up --build --wait   # gateway, PostgreSQL and bank simulator
+./scripts/smoke-test.sh            # each simulator outcome, then each payment read back
+```
 
-imposters/ - contains the bank simulator configuration. Don't change this
+Compose sets up two **local-only** HTTP Basic merchants:
 
-.editorconfig - don't change this. It ensures a consistent set of rules for submissions when reformatting code
+```bash
+curl -si -u merchant-a:merchant-a-demo-password \
+  http://localhost:8090/api/v1/payments/00000000-0000-0000-0000-000000000000   # 404
+```
 
-docker-compose.yml - configures the bank simulator
+Stop the stack:
 
+```bash
+docker compose down      # keep the database
+docker compose down -v   # reset the database
+```
 
-## API Documentation
-For documentation openAPI is included, and it can be found under the following url: **http://localhost:8090/swagger-ui/index.html**
+## Test
 
-**Feel free to change the structure of the solution, use a different library etc.**
-## Run the merchant API locally
+```bash
+./gradlew test              # Docker-free tests
+./gradlew integrationTest   # PostgreSQL and a WireMock bank via Testcontainers
+./gradlew check             # both suites
+```
 
-Start the database and simulator with `docker compose up -d --wait`. Set
-`MERCHANT_A_PASSWORD` and `MERCHANT_B_PASSWORD` to distinct local passwords and
-run `./gradlew bootRun`. Use HTTP Basic with merchant-a or merchant-b on port 8090.
-See the [API contract](docs/openapi.yaml) for request and retry details.
+The tests run independently of Compose.
+
+## Original candidate instructions
+
+Read the [upstream instructions](https://github.com/cko-recruitment/) before starting.
+Leave the supplied [bank simulator configuration](imposters/) and
+[formatting rules](.editorconfig) unchanged. **Feel free to change the structure of the solution,
+use a different library etc.**
