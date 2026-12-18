@@ -17,11 +17,22 @@ repositories {
     mavenCentral()
 }
 
+// Versions for libraries the Spring Boot BOM does not manage.
+// Boot-managed libraries (starters, Jackson, Testcontainers, Flyway, ...) take no version.
+ext {
+    versions = [
+        wiremockSpringBoot: '4.4.5',
+    ]
+}
 
 dependencies {
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework.boot:spring-boot-starter-restclient'
+    implementation 'org.springframework.boot:spring-boot-starter-validation'
+
     testImplementation 'org.springframework.boot:spring-boot-starter-webmvc-test'
+    testImplementation(
+            "org.wiremock.integrations:wiremock-spring-boot:${versions.wiremockSpringBoot}")
     testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
 }
 

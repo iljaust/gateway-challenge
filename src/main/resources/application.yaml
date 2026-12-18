@@ -1,2 +1,14 @@
 server:
   port: 8090
+
+spring:
+  application:
+    name: payment-gateway
+  jackson:
+    property-naming-strategy: SNAKE_CASE
+
+gateway:
+  bank:
+    base-url: ${BANK_BASE_URL:http://localhost:8080}
+    connect-timeout: 2s
+    read-timeout: 8s
