@@ -1,0 +1,10 @@
+# The containerised profile: logs as one JSON object per line, in Elastic Common Schema.
+logging:
+  structured:
+    format:
+      console: ecs
+    json:
+      # Tracing puts its ids in the MDC as traceId and spanId; ECS names them trace.id and span.id.
+      rename:
+        traceId: trace.id
+        spanId: span.id

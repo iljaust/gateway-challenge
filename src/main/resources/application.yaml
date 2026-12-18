@@ -1,6 +1,25 @@
 server:
   port: 8090
 
+# Probes, metrics and other management endpoints: their own port, kept off the public network.
+management:
+  server:
+    port: 8091
+  endpoints:
+    web:
+      exposure:
+        include: health, prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        # Liveness: the process only. Readiness: the database too. Never the bank.
+        liveness:
+          include: livenessState
+        readiness:
+          include: readinessState, db
+
 spring:
   application:
     name: payment-gateway

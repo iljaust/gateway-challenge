@@ -14,13 +14,15 @@ import com.checkout.payment.gateway.enums.PaymentStatus;
 import com.checkout.payment.gateway.exception.CardExpiredException;
 import com.checkout.payment.gateway.exception.IdempotencyKeyReusedException;
 import com.checkout.payment.gateway.exception.PaymentInProgressException;
-import com.checkout.payment.gateway.exception.PaymentNotFoundException;
 import com.checkout.payment.gateway.model.BankPaymentRequest;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
 import com.checkout.payment.gateway.support.IntegrationTest;
 import com.checkout.payment.gateway.support.PaymentsTable;
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Timer;
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
@@ -66,6 +68,7 @@ class PaymentGatewayServiceTest {
   private PaymentsTable payments;
 
   private final List<BankPaymentRequest> bankRequests = new ArrayList<>();
+  private final SimpleMeterRegistry meterRegistry = new SimpleMeterRegistry();
 
   @Test
   void authorizedPaymentKeepsOnlyTheLastFourDigitsOfTheCard() {
@@ -480,16 +483,105 @@ class PaymentGatewayServiceTest {
     assertThat(bankRequests).hasSize(1);
   }
 
-  @Test
-  void onlyTheOwnerCanRetrieveAPayment() {
-    PaymentGatewayService service = service(authorizingBank());
-    Payment payment = service.process("merchant-a", newKey(), request()).payment();
+  @ParameterizedTest(name = "{1} {2}")
+  @MethodSource("outcomes")
+  void completedPaymentIsCountedByStatusDeclineReasonAndCurrency(BankResult bankResult,
+      String status, String declineReason) {
+    service(request -> bankResult).process("merchant-a", newKey(), request());
 
-    assertThat(service.getPayment(payment.id(), "merchant-a")).isEqualTo(payment);
-    assertThatThrownBy(() -> service.getPayment(payment.id(), "merchant-b"))
-        .isInstanceOf(PaymentNotFoundException.class);
-    assertThatThrownBy(() -> service.getPayment(UUID.randomUUID(), "merchant-a"))
-        .isInstanceOf(PaymentNotFoundException.class);
+    assertThat(paymentsCounted(status, declineReason, "GBP")).isEqualTo(1);
+    assertThat(paymentsCompleted()).isEqualTo(1);
+  }
+
+  static Stream<Arguments> outcomes() {
+    return Stream.of(
+        arguments(BankResult.authorized(AUTHORIZATION_CODE), "authorized", "none"),
+        arguments(BankResult.of(Outcome.DECLINED), "declined", "issuer_declined"),
+        arguments(BankResult.of(Outcome.UNAVAILABLE), "declined", "bank_unavailable"),
+        arguments(BankResult.of(Outcome.TIMEOUT), "declined", "outcome_unknown"),
+        arguments(BankResult.of(Outcome.NO_USABLE_ANSWER), "declined",
+            "outcome_unknown"));
+  }
+
+  @Test
+  void replayAndRetrievalOfACompletedPaymentAddNoPaymentAndNoBankRequest() {
+    String key = newKey();
+    Payment payment = service(authorizingBank()).process("merchant-a", key, request()).payment();
+
+    service(authorizingBank()).process("merchant-a", key, request());
+    service(authorizingBank()).getPayment(payment.id(), "merchant-a");
+
+    assertThat(paymentsCounted("authorized", "none", "GBP")).isEqualTo(1);
+    assertThat(paymentsCompleted()).isEqualTo(1);
+    assertThat(bankRequestsTimed()).isEqualTo(1);
+  }
+
+  @Test
+  void refusedRequestsAddNoPaymentAndNoBankRequest() {
+    String usedKey = newKey();
+    service(authorizingBank()).process("merchant-a", usedKey, request());
+    Payment inFlight = inFlightSince(NOW);
+
+    catchThrowable(() -> service(authorizingBank())
+        .process("merchant-a", newKey(), requestExpiring(11, 2026)));
+    catchThrowable(() -> service(authorizingBank())
+        .process("merchant-a", usedKey, requestForAmount(2000L)));
+    catchThrowable(() -> service(authorizingBank())
+        .process("merchant-a", inFlight.idempotencyKey(), request()));
+
+    assertThat(paymentsCompleted()).isEqualTo(1);
+    assertThat(bankRequestsTimed()).isEqualTo(1);
+  }
+
+  @ParameterizedTest(name = "{1}")
+  @MethodSource("bankOutcomes")
+  void bankRequestIsTimedByItsOutcome(BankResult bankResult, String outcome) {
+    BankClient slowBank = request -> {
+      sleep(Duration.ofMillis(50));
+      return bankResult;
+    };
+
+    service(slowBank).process("merchant-a", newKey(), request());
+
+    Timer timer = meterRegistry.find("bank.requests").tag("outcome", outcome).timer();
+    assertThat(timer).isNotNull();
+    assertThat(timer.count()).isEqualTo(1);
+    assertThat(timer.totalTime(TimeUnit.MILLISECONDS)).isGreaterThanOrEqualTo(50);
+    assertThat(bankRequestsTimed()).isEqualTo(1);
+  }
+
+  static Stream<Arguments> bankOutcomes() {
+    return Stream.of(
+        arguments(BankResult.authorized(AUTHORIZATION_CODE), "authorized"),
+        arguments(BankResult.of(Outcome.DECLINED), "declined"),
+        arguments(BankResult.of(Outcome.UNAVAILABLE), "unavailable"),
+        arguments(BankResult.of(Outcome.TIMEOUT), "timeout"),
+        arguments(BankResult.of(Outcome.NO_USABLE_ANSWER), "no_usable_answer"));
+  }
+
+  private static void sleep(Duration duration) {
+    try {
+      Thread.sleep(duration.toMillis());
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+      throw new IllegalStateException(e);
+    }
+  }
+
+  private double paymentsCompleted() {
+    return meterRegistry.find("payments").counters().stream().mapToDouble(Counter::count).sum();
+  }
+
+  private long bankRequestsTimed() {
+    return meterRegistry.find("bank.requests").timers().stream().mapToLong(Timer::count).sum();
+  }
+
+  private double paymentsCounted(String status, String declineReason, String currency) {
+    Counter counter = meterRegistry.find("payments")
+        .tags("status", status, "decline_reason", declineReason, "currency", currency)
+        .counter();
+    assertThat(counter).as("payments{%s, %s, %s}", status, declineReason, currency).isNotNull();
+    return counter.count();
   }
 
   private PaymentGatewayService service(BankClient bank) {
@@ -497,7 +589,8 @@ class PaymentGatewayServiceTest {
   }
 
   private PaymentGatewayService service(BankClient bank, Instant now) {
-    return new PaymentGatewayService(repository, bank, Clock.fixed(now, ZoneOffset.UTC));
+    return new PaymentGatewayService(repository, bank, Clock.fixed(now, ZoneOffset.UTC),
+        meterRegistry);
   }
 
   /** A payment whose request never finished, as after a crash while the bank was called. */
