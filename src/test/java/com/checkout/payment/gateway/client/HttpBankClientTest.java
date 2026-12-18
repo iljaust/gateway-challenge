@@ -10,16 +10,13 @@ import static org.assertj.core.api.Assertions.assertThat;
 
 import com.checkout.payment.gateway.model.BankPaymentRequest;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.wiremock.spring.ConfigureWireMock;
-import org.wiremock.spring.EnableWireMock;
+import com.checkout.payment.gateway.support.IntegrationTest;
 import com.github.tomakehurst.wiremock.WireMockServer;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.wiremock.spring.InjectWireMock;
 
-@SpringBootTest
-@EnableWireMock(@ConfigureWireMock(name = "bank", baseUrlProperties = "gateway.bank.base-url"))
+@IntegrationTest
 class HttpBankClientTest {
 
   private static final String AUTHORIZATION_CODE = "0bb07405-6d44-4b50-a8f4-2b1d2a3c4e5f";
