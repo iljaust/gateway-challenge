@@ -9,28 +9,37 @@ import com.checkout.payment.gateway.exception.CardExpiredException;
 import com.checkout.payment.gateway.exception.IdempotencyKeyReusedException;
 import com.checkout.payment.gateway.exception.PaymentInProgressException;
 import com.checkout.payment.gateway.exception.PaymentNotFoundException;
+import com.checkout.payment.gateway.logging.LogContext;
 import com.checkout.payment.gateway.model.BankPaymentRequest;
 import com.checkout.payment.gateway.model.Payment;
 import com.checkout.payment.gateway.model.PostPaymentRequest;
 import com.checkout.payment.gateway.repository.PaymentsRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import java.time.Clock;
 import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 @Service
 public class PaymentGatewayService {
 
+  private static final Logger log = LoggerFactory.getLogger(PaymentGatewayService.class);
+
   private final PaymentsRepository repository;
   private final BankClient bankClient;
   private final Clock clock;
+  private final PaymentMetrics metrics;
 
-  public PaymentGatewayService(PaymentsRepository repository, BankClient bankClient, Clock clock) {
+  public PaymentGatewayService(PaymentsRepository repository, BankClient bankClient, Clock clock,
+      MeterRegistry meterRegistry) {
     this.repository = repository;
     this.bankClient = bankClient;
     this.clock = clock;
+    this.metrics = new PaymentMetrics(meterRegistry);
   }
 
   /**
@@ -48,9 +57,13 @@ public class PaymentGatewayService {
       return repeat(repository.findByIdempotencyKey(merchantId, idempotencyKey).orElseThrow(),
           request);
     }
+    LogContext.paymentId(pending.id());
 
-    BankResult result = bankClient.authorize(BankPaymentRequest.from(request));
+    BankResult result = metrics.timeBankRequest(
+        () -> bankClient.authorize(BankPaymentRequest.from(request)));
     Payment completed = complete(pending, result);
+    metrics.completed(completed);
+    logOutcome(completed);
     return ProcessedPayment.created(completed);
   }
 
@@ -60,6 +73,7 @@ public class PaymentGatewayService {
    * reconciled with the bank.
    */
   private ProcessedPayment repeat(Payment original, PostPaymentRequest request) {
+    LogContext.paymentId(original.id());
     if (!original.matches(request)) {
       throw new IdempotencyKeyReusedException();
     }
@@ -88,9 +102,28 @@ public class PaymentGatewayService {
   public Payment getPayment(UUID id, String merchantId) {
     Payment payment = repository.findForMerchant(id, merchantId)
         .orElseThrow(PaymentNotFoundException::new);
+    LogContext.paymentId(id);
     if (payment.status() == PaymentStatus.PENDING) {
       throw new PaymentInProgressException();
     }
     return payment;
+  }
+
+  /**
+   * An unknown outcome is a warning: the bank may hold funds for a payment the merchant was told
+   * is declined.
+   */
+  private static void logOutcome(Payment payment) {
+    if (payment.status() == PaymentStatus.AUTHORIZED) {
+      log.info("Payment {} authorized", payment.id());
+      return;
+    }
+    String reason = PaymentMetrics.tag(payment.declineReason());
+    if (payment.failureDetail() == null) {
+      log.info("Payment {} declined: {}", payment.id(), reason);
+      return;
+    }
+    log.warn("Payment {} declined: {} ({})", payment.id(), reason,
+        PaymentMetrics.tag(payment.failureDetail()));
   }
 }
