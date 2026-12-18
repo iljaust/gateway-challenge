@@ -29,5 +29,27 @@ services:
       timeout: 5s
       retries: 15
 
+  payment-gateway:
+    build: .
+    ports:
+      - "127.0.0.1:8090:8090"
+      # Management (probes, metrics): never published beyond this machine.
+      - "127.0.0.1:8091:8091"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      bank_simulator:
+        condition: service_started
+    # Java refuses `bank_simulator` as a URL host (underscore), so the gateway calls it by an alias.
+    links:
+      - "bank_simulator:bank-simulator"
+    environment:
+      SPRING_PROFILES_ACTIVE: docker
+      DB_URL: jdbc:postgresql://postgres:5432/payment_gateway
+      BANK_BASE_URL: http://bank-simulator:8080
+      # DEV-ONLY demo merchants, for local use only.
+      MERCHANT_A_PASSWORD: merchant-a-demo-password
+      MERCHANT_B_PASSWORD: merchant-b-demo-password
+
 volumes:
   postgres_data:

@@ -1,0 +1,7 @@
+# The image is built from the Gradle wrapper, the build scripts and the main sources only.
+*
+!gradlew
+!gradle/
+!build.gradle
+!settings.gradle
+!src/main/
