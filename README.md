@@ -23,3 +23,9 @@ docker-compose.yml - configures the bank simulator
 For documentation openAPI is included, and it can be found under the following url: **http://localhost:8090/swagger-ui/index.html**
 
 **Feel free to change the structure of the solution, use a different library etc.**
+## Run the merchant API locally
+
+Start the database and simulator with `docker compose up -d --wait`. Set
+`MERCHANT_A_PASSWORD` and `MERCHANT_B_PASSWORD` to distinct local passwords and
+run `./gradlew bootRun`. Use HTTP Basic with merchant-a or merchant-b on port 8090.
+See the [API contract](docs/openapi.yaml) for request and retry details.

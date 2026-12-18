@@ -1,0 +1,5 @@
+gateway:
+  security:
+    merchants:
+      merchant-a: merchant-a-demo-password
+      merchant-b: merchant-b-demo-password
