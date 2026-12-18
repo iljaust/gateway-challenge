@@ -8,7 +8,8 @@ Declined** and adds a `decline_reason` that says what the gateway knows about th
 | Bank result                                                                                | `decline_reason`   | Hold? |
 |--------------------------------------------------------------------------------------------|--------------------|-------|
 | `authorized: false`                                                                        | `issuer_declined`  | No    |
-| 503, connection refused or connect timeout: nothing was sent                               | `bank_unavailable` | No    |
+| Connection refused or connect timeout: nothing was sent                                    | `bank_unavailable` | No    |
+| 503: the bank received the request but refused to process it                               | `bank_unavailable` | No    |
 | Read timeout, lost connection, other status, unreadable body, or authorized without a UUID | `outcome_unknown`  | Maybe |
 
 The bank client never throws for anything the bank does. It returns a `BankResult` whose outcome

@@ -33,7 +33,7 @@ fails validation gets **422 Rejected** and never reaches the bank.
 | 400                                  | Malformed JSON or an invalid `Idempotency-Key`.                                                  |
 | 401                                  | Missing or wrong credentials.                                                                    |
 | 404                                  | No such payment for this merchant.                                                               |
-| 406                                  | The `Accept` header excludes `application/json`. No bank call.                                   |
+| 406                                  | The `Accept` header names no type compatible with `application/json` (`q=0` is not a refusal).   |
 | 409 with `Retry-After`               | The payment for this key is still in flight.                                                     |
 | 422                                  | Invalid fields (`Rejected`), or a key reused for a different payment.                            |
 
