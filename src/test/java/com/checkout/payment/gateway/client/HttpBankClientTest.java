@@ -56,6 +56,18 @@ class HttpBankClientTest {
     assertThat(result).isEqualTo(BankResult.authorized(AUTHORIZATION_CODE));
   }
 
+  @Test
+  void answerNamingAFieldTwiceIsNoUsableAnswer() {
+    bank.stubFor(post("/payments").willReturn(okJson("""
+        {"authorized": false, "authorized": true, "authorization_code": "%s"}
+        """.formatted(AUTHORIZATION_CODE))));
+
+    BankResult result = bankClient.authorize(BankPaymentRequest.from(
+        new PostPaymentRequest("2222405343248877", 12, 2030, "USD", 1L, "123")));
+
+    assertThat(result).isEqualTo(BankResult.of(BankResult.Outcome.NO_USABLE_ANSWER));
+  }
+
   private static String authorized() {
     return """
         {"authorized": true, "authorization_code": "%s"}

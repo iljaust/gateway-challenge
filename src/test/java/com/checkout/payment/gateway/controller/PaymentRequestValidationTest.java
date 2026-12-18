@@ -229,7 +229,15 @@ class PaymentRequestValidationTest {
         arguments("a card number as a number", validBodyWith("card_number", "4111110000000123")),
         arguments("a CVV as a number", validBodyWith("cvv", "987")),
         arguments("a card number as an object",
-            validBodyWith("card_number", "{\"number\": \"4111110000000123\"}")));
+            validBodyWith("card_number", "{\"number\": \"4111110000000123\"}")),
+        arguments("an amount sent twice", withFieldAgain("amount", "2000")),
+        arguments("a card number sent twice",
+            withFieldAgain("card_number", json("4111110000000123"))));
+  }
+
+  private static String withFieldAgain(String field, String rawJson) {
+    String body = validBodyWith();
+    return body.substring(0, body.length() - 1) + ", " + json(field) + ": " + rawJson + "}";
   }
 
   /** Each breaks a rule while still carrying card number 4111110000000123 and CVV 987. */

@@ -10,6 +10,7 @@ import org.springframework.core.ResolvableType;
 import org.springframework.http.HttpInputMessage;
 import org.springframework.http.converter.HttpMessageNotReadableException;
 import org.springframework.http.converter.json.JacksonJsonHttpMessageConverter;
+import tools.jackson.core.StreamReadFeature;
 import tools.jackson.databind.DeserializationFeature;
 import tools.jackson.databind.MapperFeature;
 import tools.jackson.databind.cfg.CoercionAction;
@@ -20,7 +21,8 @@ import tools.jackson.databind.type.LogicalType;
 /**
  * JSON values must have the type the API documents. A fractional amount is unreadable rather than
  * truncated, and a number is not accepted as text (or text as a number), so card data is taken
- * exactly as sent.
+ * exactly as sent. A field named twice is unreadable too: Jackson would otherwise keep the last
+ * value, so which amount is charged, or whether the bank authorized, would depend on field order.
  */
 @Configuration(proxyBeanMethods = false)
 public class JacksonConfiguration {
@@ -28,6 +30,7 @@ public class JacksonConfiguration {
   @Bean
   JsonMapperBuilderCustomizer strictTypes() {
     return builder -> builder
+        .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
         .disable(DeserializationFeature.ACCEPT_FLOAT_AS_INT)
         .disable(MapperFeature.ALLOW_COERCION_OF_SCALARS)
         .withCoercionConfig(LogicalType.Textual, text -> text
