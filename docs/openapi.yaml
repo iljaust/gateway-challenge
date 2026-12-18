@@ -67,11 +67,12 @@ paths:
         "400":
           description: >-
             The body is not readable JSON of the right types (a fraction or text where a whole
-            number is expected, for example), or the Idempotency-Key header is missing, sent
-            more than once or malformed. Checks run in this order: the body is parsed, its
-            fields are validated, then the key is checked, then the card expiry. So an invalid
-            body with an invalid key gets the body's 400 or 422, but an expired card with an
-            invalid key gets this 400. Nothing was stored and the bank was not contacted.
+            number is expected, for example, or a field named twice), or the Idempotency-Key
+            header is missing, sent more than once or malformed. Checks run in this order: the
+            body is parsed, its fields are validated, then the key is checked, then the card
+            expiry. So an invalid body with an invalid key gets the body's 400 or 422, but an
+            expired card with an invalid key gets this 400. Nothing was stored and the bank was
+            not contacted.
           content:
             application/problem+json:
               schema:
@@ -96,8 +97,9 @@ paths:
           $ref: "#/components/responses/Unauthorized"
         "406":
           description: >-
-            The Accept header excludes `application/json`. Nothing was stored and the bank was
-            not contacted.
+            The Accept header names no type compatible with `application/json`. A `q=0`
+            weight is not treated as a refusal. Nothing was stored and the bank was not
+            contacted.
         "409":
           $ref: "#/components/responses/PaymentInProgress"
         "415":
