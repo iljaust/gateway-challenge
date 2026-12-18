@@ -1,15 +1,33 @@
-version: "3.8"
-
 services:
   bank_simulator:
-    container_name: bank_simulator
     image: bbyars/mountebank:2.8.1
     ports:
-      - "2525:2525"
-      - "8080:8080"
+      - "127.0.0.1:2525:2525"
+      - "127.0.0.1:8080:8080"
     command: --configfile /imposters/bank_simulator.ejs --allowInjection
     volumes:
       - type: bind
         source: ./imposters
         target: /imposters
-      
+
+  postgres:
+    image: postgres:18.1-alpine
+    ports:
+      - "127.0.0.1:5432:5432"
+    environment:
+      # DEV-ONLY credentials, matching the defaults in application.yaml.
+      POSTGRES_DB: payment_gateway
+      POSTGRES_USER: payment_gateway
+      POSTGRES_PASSWORD: payment_gateway
+    volumes:
+      # PostgreSQL 18 images keep their data under this root.
+      - postgres_data:/var/lib/postgresql
+    healthcheck:
+      # Over TCP, so it cannot pass against the socket-only server used during initialisation.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U payment_gateway -d payment_gateway"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  postgres_data:
