@@ -1,0 +1,458 @@
+openapi: 3.1.0
+info:
+  title: Payment Gateway API
+  version: v1
+  description: >-
+    Lets a merchant process a card payment through the acquiring bank and retrieve it later.
+    Every request authenticates a merchant with HTTP Basic; a merchant only ever sees its own
+    payments. Card numbers are masked to their last four digits and the CVV is never returned.
+    Errors are RFC 9457 Problem Details. All values in this document are synthetic.
+servers:
+  - url: http://localhost:8090
+    description: "Local: docker compose or ./gradlew bootRun"
+security:
+  - merchantBasic: []
+
+paths:
+  /api/v1/payments:
+    post:
+      operationId: processPayment
+      summary: Process a payment
+      description: >-
+        Sends the card payment to the bank and answers with its outcome. Send a new
+        Idempotency-Key for each payment, and the same key and body to retry one: a retry
+        never reaches the bank twice. The gateway never retries the bank on its own.
+      parameters:
+        - $ref: "#/components/parameters/IdempotencyKey"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PostPaymentRequest"
+            example:
+              card_number: "2222405343248877"
+              expiry_month: 4
+              expiry_year: 2027
+              currency: GBP
+              amount: 1050
+              cvv: "123"
+      responses:
+        "201":
+          description: >-
+            The payment was created and has an outcome: Authorized, or Declined with a
+            `decline_reason`. A decline is a payment too, not an error. A valid retry with the same
+            key and body gets the original answer, with `Idempotent-Replayed: true`, and GET
+            with its ID returns the same payment. Always read `decline_reason`: after
+            `outcome_unknown` a hold may exist, so do not pay again with a new key; reconcile
+            with the bank first.
+          headers:
+            Location:
+              $ref: "#/components/headers/Location"
+            Idempotent-Replayed:
+              $ref: "#/components/headers/IdempotentReplayed"
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+              examples:
+                authorized:
+                  $ref: "#/components/examples/Authorized"
+                declined_issuer_declined:
+                  $ref: "#/components/examples/IssuerDeclined"
+                declined_bank_unavailable:
+                  $ref: "#/components/examples/BankUnavailable"
+                declined_outcome_unknown:
+                  $ref: "#/components/examples/OutcomeUnknown"
+        "400":
+          description: >-
+            The body is not readable JSON of the right types (a fraction or text where a whole
+            number is expected, for example), or the Idempotency-Key header is missing, sent
+            more than once or malformed. Checks run in this order: the body is parsed, its
+            fields are validated, then the key is checked, then the card expiry. So an invalid
+            body with an invalid key gets the body's 400 or 422, but an expired card with an
+            invalid key gets this 400. Nothing was stored and the bank was not contacted.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              examples:
+                invalid_idempotency_key:
+                  value:
+                    type: /problems/invalid-idempotency-key
+                    title: Invalid Idempotency-Key
+                    status: 400
+                    detail: >-
+                      Send one Idempotency-Key header of 1 to 255 letters, digits, '.', '_' or
+                      '-'.
+                    instance: /api/v1/payments
+                unreadable_body:
+                  value:
+                    title: Bad Request
+                    status: 400
+                    detail: Failed to read request
+                    instance: /api/v1/payments
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "406":
+          description: >-
+            The Accept header excludes `application/json`. Nothing was stored and the bank was
+            not contacted.
+        "409":
+          $ref: "#/components/responses/PaymentInProgress"
+        "415":
+          description: The body is not sent as `application/json`.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                title: Unsupported Media Type
+                status: 415
+                detail: Content-Type 'text/plain;charset=UTF-8' is not supported.
+                instance: /api/v1/payments
+        "422":
+          description: >-
+            The bank was not contacted. Either the request breaks one or more rules, each listed
+            in `errors` (`/problems/payment-rejected`, title `Rejected`), or the Idempotency-Key
+            was already used for a payment with a different last four digits, expiry, currency
+            or amount (`/problems/idempotency-key-reused`). An expired card is reported on its
+            own, once every other field is valid; this applies to a same-key retry too.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/RejectedProblem"
+              examples:
+                rejected:
+                  value:
+                    type: /problems/payment-rejected
+                    title: Rejected
+                    status: 422
+                    detail: The payment request breaks one or more rules; the bank was not
+                      contacted.
+                    instance: /api/v1/payments
+                    errors:
+                      - field: card_number
+                        code: invalid_format
+                        message: must be 14 to 19 digits, with no other characters
+                      - field: currency
+                        code: unsupported
+                        message: must be one of USD, GBP, EUR
+                card_expired:
+                  value:
+                    type: /problems/payment-rejected
+                    title: Rejected
+                    status: 422
+                    detail: The payment request breaks one or more rules; the bank was not
+                      contacted.
+                    instance: /api/v1/payments
+                    errors:
+                      - field: expiry
+                        code: expired
+                        message: the card has expired
+                idempotency_key_reused:
+                  value:
+                    type: /problems/idempotency-key-reused
+                    title: Idempotency-Key reused
+                    status: 422
+                    detail: >-
+                      This Idempotency-Key was already used with a different payment request;
+                      the bank was not contacted. Use a new key for a new payment.
+                    instance: /api/v1/payments
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+  /api/v1/payments/{id}:
+    get:
+      operationId: getPayment
+      summary: Retrieve a payment
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: The payment and its outcome, the same as when it was created.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PaymentResponse"
+              examples:
+                authorized:
+                  $ref: "#/components/examples/Authorized"
+                declined_issuer_declined:
+                  $ref: "#/components/examples/IssuerDeclined"
+                declined_bank_unavailable:
+                  $ref: "#/components/examples/BankUnavailable"
+                declined_outcome_unknown:
+                  $ref: "#/components/examples/OutcomeUnknown"
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "404":
+          description: >-
+            No payment of this merchant has this id. Ids that are not UUIDs and payments of other
+            merchants get the same answer.
+          content:
+            application/problem+json:
+              schema:
+                $ref: "#/components/schemas/Problem"
+              example:
+                title: Payment not found
+                status: 404
+                instance: /api/v1/payments/0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+        "409":
+          $ref: "#/components/responses/PaymentInProgress"
+        "500":
+          $ref: "#/components/responses/ServerError"
+
+components:
+  securitySchemes:
+    merchantBasic:
+      type: http
+      scheme: basic
+      description: >-
+        The username is the merchant id. Local use only: the demo merchants are `merchant-a`
+        and `merchant-b`, with the dev-only passwords set in docker-compose.yml. A deployment
+        authenticates merchants at the edge over TLS.
+
+  parameters:
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: >-
+        One per payment; send it again, with the same body, to retry that payment. 1 to 255
+        ASCII letters, digits, `.`, `_` or `-`, sent once. Scoped to the merchant. Stored as
+        sent, so use an opaque, non-sensitive identifier such as a random UUID; a key equal to
+        the card number is refused with 400.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+        pattern: "^[A-Za-z0-9._-]{1,255}$"
+      example: order-1042-attempt-1
+
+  headers:
+    Location:
+      description: The payment's URL, to retrieve it with GET.
+      schema:
+        type: string
+        example: /api/v1/payments/0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+    IdempotentReplayed:
+      description: Present only when this is the stored answer to an earlier request.
+      schema:
+        type: string
+        enum: ["true"]
+    RetryAfter:
+      description: Seconds to wait before retrying; always 2.
+      schema:
+        type: integer
+        const: 2
+
+  responses:
+    Unauthorized:
+      description: >-
+        Credentials are missing, malformed or wrong. The answer does not say which part was
+        wrong.
+      headers:
+        WWW-Authenticate:
+          schema:
+            type: string
+            example: Basic realm="payment-gateway"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            title: Unauthorized
+            status: 401
+            detail: Valid merchant credentials are required.
+            instance: /api/v1/payments
+    PaymentInProgress:
+      description: >-
+        The gateway reserved the payment but has no committed result. Wait for
+        `Retry-After` seconds before repeating the GET or the same POST with the original key.
+        A crash can leave this state unresolved. Reconcile persistent conflicts with the bank.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            type: /problems/payment-in-progress
+            title: Payment in progress
+            status: 409
+            detail: The payment is still being processed; retry shortly.
+            instance: /api/v1/payments
+    ServerError:
+      description: >-
+        An unexpected failure, such as the database being unreachable. A retry with the same
+        Idempotency-Key and body can recover a completed payment or return 409 while pending.
+      content:
+        application/problem+json:
+          schema:
+            $ref: "#/components/schemas/Problem"
+          example:
+            title: Internal Server Error
+            status: 500
+            instance: /api/v1/payments
+
+  examples:
+    Authorized:
+      summary: "Authorized: a hold is on the card"
+      value:
+        id: 0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+        status: Authorized
+        card_number_last_four: "8877"
+        expiry_month: 4
+        expiry_year: 2027
+        currency: GBP
+        amount: 1050
+    IssuerDeclined:
+      summary: "The issuer refused: no hold; ask for another card"
+      value:
+        id: 0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+        status: Declined
+        decline_reason: issuer_declined
+        card_number_last_four: "8872"
+        expiry_month: 4
+        expiry_year: 2027
+        currency: GBP
+        amount: 1050
+    BankUnavailable:
+      summary: "The simulator refused the request before processing"
+      value:
+        id: 0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+        status: Declined
+        decline_reason: bank_unavailable
+        card_number_last_four: "8870"
+        expiry_month: 4
+        expiry_year: 2027
+        currency: GBP
+        amount: 1050
+    OutcomeUnknown:
+      summary: "No usable answer from the bank: a hold may exist; don't pay again automatically"
+      value:
+        id: 0b0a3c9e-5f43-4f5e-9d4c-7c1f2a8e6b51
+        status: Declined
+        decline_reason: outcome_unknown
+        card_number_last_four: "8877"
+        expiry_month: 4
+        expiry_year: 2027
+        currency: GBP
+        amount: 1050
+
+  schemas:
+    PostPaymentRequest:
+      type: object
+      required: [card_number, expiry_month, expiry_year, currency, amount, cvv]
+      properties:
+        card_number:
+          type: string
+          pattern: "^[0-9]{14,19}$"
+        expiry_month:
+          type: integer
+          minimum: 1
+          maximum: 12
+        expiry_year:
+          type: integer
+          minimum: 1000
+          maximum: 9999
+          description: >-
+            With `expiry_month`, must not be in the past: the card is accepted through the end
+            of its expiry month (UTC).
+        currency:
+          type: string
+          enum: [USD, GBP, EUR]
+        amount:
+          type: integer
+          format: int64
+          exclusiveMinimum: 0
+          description: In the currency's minor unit, such as pence for GBP.
+        cvv:
+          type: string
+          pattern: "^[0-9]{3,4}$"
+          description: Sent to the bank only; never stored, logged or returned.
+
+    PaymentResponse:
+      type: object
+      required: [id, status, card_number_last_four, expiry_month, expiry_year, currency, amount]
+      properties:
+        id:
+          type: string
+          format: uuid
+        status:
+          type: string
+          enum: [Authorized, Declined]
+        decline_reason:
+          type: string
+          enum: [issuer_declined, bank_unavailable, outcome_unknown]
+          description: >-
+            Present only when Declined. `issuer_declined`: the bank answered and refused; no
+            hold. `bank_unavailable`: the bank refused to take the request (503 or connection
+            refused); no hold. `outcome_unknown`: the request may have reached the bank but no
+            usable answer came back (timeout, reset, unreadable answer); the bank may have
+            authorized it, so a hold may exist. The gateway does not ask the bank again, and a
+            valid same-key retry returns this answer again. Reconcile with the bank before
+            paying again.
+        card_number_last_four:
+          type: string
+          pattern: "^[0-9]{4}$"
+        expiry_month:
+          type: integer
+        expiry_year:
+          type: integer
+        currency:
+          type: string
+          enum: [USD, GBP, EUR]
+        amount:
+          type: integer
+          format: int64
+
+    Problem:
+      type: object
+      description: RFC 9457 Problem Details, the shape of every error.
+      required: [title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: >-
+            The kind of problem, such as `/problems/payment-rejected`. Absent for plain HTTP
+            errors (meaning `about:blank`).
+        title:
+          type: string
+        status:
+          type: integer
+        detail:
+          type: string
+        instance:
+          type: string
+          format: uri-reference
+          description: The request path.
+
+    RejectedProblem:
+      description: A Problem that, when Rejected, lists every failed field.
+      allOf:
+        - $ref: "#/components/schemas/Problem"
+        - type: object
+          properties:
+            errors:
+              type: array
+              items:
+                type: object
+                required: [field, code, message]
+                properties:
+                  field:
+                    type: string
+                  code:
+                    type: string
+                    enum: [required, invalid_format, out_of_range, unsupported, expired, invalid]
+                  message:
+                    type: string
+                    description: For people; never quotes the rejected value.
